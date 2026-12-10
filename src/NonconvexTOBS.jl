@@ -149,11 +149,7 @@ function optimize!(workspace::TOBSWorkspace)
         ArgumentError("TOBS requires every decision variable to be declared integer.")
     )
     if any((x0 .!= 0) .& (x0 .!= 1))
-        throw(
-            ArgumentError(
-                "TOBS requires every initial design variable to be 0 or 1."
-            ),
-        )
+        throw(ArgumentError("TOBS requires every initial design variable to be 0 or 1."))
     end
     if length(model.eq_constraints.fs) != 0
         throw(
@@ -189,8 +185,10 @@ function optimize!(workspace::TOBSWorkspace)
                 )
             end
             current_violation = _positive_violation(currentConstr)
-            if (current_violation <= best_sol[4] - 1e-8 ||
-                current_violation < 1e-8 && objval < best_sol[2])
+            if (
+                current_violation <= best_sol[4] - 1e-8 ||
+                current_violation < 1e-8 && objval < best_sol[2]
+            )
                 best_sol = (copy(x), objval, copy(currentConstr), current_violation)
                 if current_violation < 1e-8
                     best_feasible = true
@@ -320,8 +318,10 @@ function optimize!(workspace::TOBSWorkspace)
                 model.ineq_constraints, x
             )
             current_violation = _positive_violation(currentConstr)
-            if (current_violation <= best_sol[4] - 1e-8 ||
-                current_violation < 1e-8 && objval < best_sol[2])
+            if (
+                current_violation <= best_sol[4] - 1e-8 ||
+                current_violation < 1e-8 && objval < best_sol[2]
+            )
                 best_sol = (copy(x), objval, copy(currentConstr), current_violation)
                 current_violation < 1e-8 && (best_feasible = true)
             end
