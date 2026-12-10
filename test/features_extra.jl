@@ -53,7 +53,7 @@ end
     @test caps.continuous === false
     @test caps.integer === false
     m = Model(x -> -sum(x))
-    addvar!(m, zeros(2), ones(2))
+    addvar!(m, zeros(2), ones(2); integer=[true, true])
     add_ineq_constraint!(m, x -> sum(x) - 1)
     vm, x0v, _ = NonconvexCore.tovecmodel(m, [0.0, 0.0])
     w = Workspace(vm, TOBSAlg(), x0v; options=TOBSOptions(movelimit=0.5, timeLimit=5.0))

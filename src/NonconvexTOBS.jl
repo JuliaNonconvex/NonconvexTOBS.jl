@@ -22,6 +22,8 @@ Equality constraints are not supported.
 """
 struct TOBSAlg <: AbstractOptimizer end
 
+_positive_violation(g) = norm(max.(g, zero(eltype(g))))
+
 # TOBS linearizes the problem around the current iterate and handles
 # inequality constraints with a feasibility-restoration phase; it works on
 # binary design variables with [0, 1] bounds.
@@ -143,14 +145,11 @@ function optimize!(workspace::TOBSWorkspace)
     if any(NonconvexCore.getmin(model) .!= 0) || any(NonconvexCore.getmax(model) .!= 1)
         throw(ArgumentError("Lower bound must be 0 and upper bound must be 1."))
     end
-    if any(Bool.(model.integer) .& (x0 .!= 0) .& (x0 .!= 1))
-        throw(
-            ArgumentError(
-                "TOBS requires binary variables to start at 0 or 1: the design " *
-                "steps are integer, so a fractional start (e.g. 0.5) admits " *
-                "only 0 and the variable would be silently frozen.",
-            ),
-        )
+    all(model.integer) || throw(
+        ArgumentError("TOBS requires every decision variable to be declared integer.")
+    )
+    if any((x0 .!= 0) .& (x0 .!= 1))
+        throw(ArgumentError("TOBS requires every initial design variable to be 0 or 1."))
     end
     if length(model.eq_constraints.fs) != 0
         throw(
@@ -166,8 +165,8 @@ function optimize!(workspace::TOBSWorkspace)
     obj === nothing && throw(ArgumentError("The model has no objective."))
     objval, objgrad = NonconvexCore.value_gradient(obj, x)
     pastGrad = copy(objgrad)
-    best_sol = (x, objval, currentConstr, norm(currentConstr))
-    best_feasible = norm(currentConstr) < 1e-8
+    best_sol = (copy(x), objval, copy(currentConstr), _positive_violation(currentConstr))
+    best_feasible = best_sol[4] < 1e-8
 
     m = JuMP.Model(milp_solver)
     skip_step = false
@@ -185,10 +184,13 @@ function optimize!(workspace::TOBSWorkspace)
                     model.ineq_constraints, x
                 )
             end
-            violation = norm(currentConstr)
-            if (violation <= best_sol[4] - 1e-8 || violation < 1e-8 && objval < best_sol[2])
-                best_sol = (x, objval, currentConstr, violation)
-                if violation < 1e-8
+            current_violation = _positive_violation(currentConstr)
+            if (
+                current_violation <= best_sol[4] - 1e-8 ||
+                current_violation < 1e-8 && objval < best_sol[2]
+            )
+                best_sol = (copy(x), objval, copy(currentConstr), current_violation)
+                if current_violation < 1e-8
                     best_feasible = true
                 end
             end
@@ -253,9 +255,10 @@ function optimize!(workspace::TOBSWorkspace)
             if primal == JuMP.FEASIBLE_POINT || primal == JuMP.NEARLY_FEASIBLE_POINT
                 x_trial = x + JuMP.value.(deltaX)
                 trialConstr = model.ineq_constraints(x_trial)
-                trial_vio = norm(trialConstr)
-                if trial_vio < norm(currentConstr) - 1e-10
-                    @info "Subproblem infeasible but step improves real feasibility (vio $(round(norm(currentConstr), digits=3)) → $(round(trial_vio, digits=3))). Accepting."
+                trial_vio = _positive_violation(trialConstr)
+                current_vio = _positive_violation(currentConstr)
+                if trial_vio < current_vio - 1e-10
+                    @info "Subproblem infeasible but step improves real feasibility (vio $(round(current_vio, digits=3)) → $(round(trial_vio, digits=3))). Accepting."
                 else
                     skip_step = true
                 end
@@ -308,6 +311,20 @@ function optimize!(workspace::TOBSWorkspace)
             obj = getobjective(model)
             obj === nothing && throw(ArgumentError("The model has no objective."))
             objval, objgrad = NonconvexCore.value_gradient(obj, x)
+            # Refresh true nonlinear residuals immediately. The next loop
+            # condition and returned incumbent must describe this accepted
+            # point, including when convergence stops the loop here.
+            currentConstr, jacConstr = NonconvexCore.value_jacobian(
+                model.ineq_constraints, x
+            )
+            current_violation = _positive_violation(currentConstr)
+            if (
+                current_violation <= best_sol[4] - 1e-8 ||
+                current_violation < 1e-8 && objval < best_sol[2]
+            )
+                best_sol = (copy(x), objval, copy(currentConstr), current_violation)
+                current_violation < 1e-8 && (best_feasible = true)
+            end
             # Apply "time stabilization": average the current gradient with the
             # previous iteration's gradient to reduce oscillation.
             if timeStable
@@ -333,7 +350,7 @@ function optimize!(workspace::TOBSWorkspace)
                 end
                 er = sum(rel) / length(rel)
             end
-            @info "iter = $count, obj = $(round.(objHist[end]; digits=3)), constr_vio_norm = $(round(norm(currentConstr), digits=3)), er = $(round(er, digits=3))"
+            @info "iter = $count, obj = $(round.(objHist[end]; digits=3)), constr_vio_norm = $(round(current_violation, digits=3)), er = $(round(er, digits=3))"
         end
         count += 1
     end

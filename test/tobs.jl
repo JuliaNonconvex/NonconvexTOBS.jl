@@ -9,6 +9,20 @@
     @test_throws ArgumentError NonconvexTOBS.optimize(m, TOBSAlg(), ones(2))
 end
 
+@testitem "Continuous variables are rejected" begin
+    using NonconvexTOBS, Test
+    m = Model(x -> sum(x .^ 2))
+    addvar!(m, zeros(2), ones(2))
+    @test_throws ArgumentError optimize(m, TOBSAlg(), zeros(2))
+end
+
+@testitem "Inequality feasibility uses only positive residuals" begin
+    using NonconvexTOBS, Test
+    @test NonconvexTOBS._positive_violation([-3.0, -1.0]) == 0.0
+    @test NonconvexTOBS._positive_violation([-3.0, 2.0]) == 2.0
+    @test NonconvexTOBS._positive_violation(Float64[]) == 0.0
+end
+
 @testitem "Example" begin
     using NonconvexTOBS, TopOpt, Test
 
