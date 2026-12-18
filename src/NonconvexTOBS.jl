@@ -120,6 +120,41 @@ struct TOBSResult{TM1,TM2,TE} <: AbstractResult
     error::TE
 end
 
+"""
+    _mean_relative_change(h)
+
+Mean of the per-step relative change `|h[i+1]-h[i]| / |h[i]|` over the vector
+`h` of recent objective values. A step starting from an objective of 0 counts
+as a 100% change unless the objective stayed at 0.
+"""
+function _mean_relative_change(h::AbstractVector)
+    rel = map(1:(length(h) - 1)) do i
+        dh = abs(h[i + 1] - h[i])
+        return iszero(h[i]) ? (iszero(dh) ? 0.0 : 1.0) : dh / abs(h[i])
+    end
+    return sum(rel) / length(rel)
+end
+
+"""
+    _accept_subproblem_solution(status, hasvalues, restore, feasible, predicted)
+
+Decide whether the MILP solution of one TOBS iteration is applied. An optimal
+solve is always applied. In the restoration phase the objective is the
+violation, so any incumbent is applied. Otherwise a time-limited incumbent
+(not a minimizer of the linearized subproblem) is applied while the design is
+infeasible, since reducing violation is the priority there. Once the design is
+feasible, it is applied only if its linearized objective change `predicted` is
+non-positive, so a non-minimizing incumbent cannot increase the objective.
+"""
+function _accept_subproblem_solution(
+    status, hasvalues::Bool, restore::Bool, feasible::Bool, predicted::Real
+)
+    status == JuMP.OPTIMAL && return true
+    hasvalues || return false
+    restore && return true
+    return !feasible || predicted <= 1e-12
+end
+
 function optimize!(workspace::TOBSWorkspace)
     @unpack model, x0, options = workspace
     @unpack movelimit,
@@ -135,6 +170,7 @@ function optimize!(workspace::TOBSWorkspace)
     milp_solver = JuMP.optimizer_with_attributes(optimizer)
     numVars = length(NonconvexCore.getinit(model))
     count = 0 # iteration counter
+    nAccepted = 0 # number of accepted (applied) steps; skipped steps do not count
     # Guard against degenerate history windows: pastN <= 0 would give a
     # BoundsError on the first accepted step, and pastN >= maxiter would keep
     # `er` stuck at 1.0 so convergence is never detected.
@@ -272,7 +308,17 @@ function optimize!(workspace::TOBSWorkspace)
         # propagate instead of being silently swallowed.
         if !skip_step
             status = JuMP.termination_status(m)
-            if status == JuMP.OPTIMAL || JuMP.has_values(m)
+            # A time-limited incumbent is not a minimizer of the linearized
+            # subproblem, so it is applied only if its predicted change in the
+            # objective is non-positive (the linearized descent step). The
+            # restoration phase minimizes violation, not the objective, so it
+            # accepts any incumbent.
+            hasvalues = JuMP.has_values(m)
+            # Linearized objective change of the incumbent step (the MILP objective
+            # in normal mode).
+            predicted = hasvalues ? objgrad' * JuMP.value.(deltaX) : Inf
+            feasible = !any(currentConstr .> 0)
+            if _accept_subproblem_solution(status, hasvalues, restore, feasible, predicted)
                 x += JuMP.value.(deltaX)
             else
                 skip_step = true
@@ -324,14 +370,14 @@ function optimize!(workspace::TOBSWorkspace)
             # relative error instead of a running sum of objectives. A step
             # starting from an objective of 0 counts as a 100% change unless
             # the objective stayed at 0.
-            window = min(count + 1, pastN)
+            # The window counts accepted steps, not iterations: a skipped
+            # subproblem leaves `objHist` unchanged, so using `count` would pull
+            # zero-initialized entries into the average.
+            nAccepted += 1
+            window = min(nAccepted, pastN)
             if window >= 2
                 h = objHist[(end - window + 1):end]
-                rel = map(1:(window - 1)) do i
-                    dh = abs(h[i + 1] - h[i])
-                    return iszero(h[i]) ? (iszero(dh) ? 0.0 : 1.0) : dh / abs(h[i])
-                end
-                er = sum(rel) / length(rel)
+                er = _mean_relative_change(h)
             end
             @info "iter = $count, obj = $(round.(objHist[end]; digits=3)), constr_vio_norm = $(round(norm(currentConstr), digits=3)), er = $(round(er, digits=3))"
         end
