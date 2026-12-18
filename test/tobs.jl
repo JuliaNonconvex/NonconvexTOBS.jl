@@ -52,3 +52,30 @@ end
     @show constr(r.minimizer)
     topology = r.minimizer
 end
+
+@testitem "Relative change ignores unfilled history" begin
+    using NonconvexTOBS, Test
+
+    # Regression test: the convergence window used to count skipped
+    # iterations, pulling zero-initialized history into the average.
+    f = NonconvexTOBS._mean_relative_change
+    @test f([1.0, 2.0, 2.0]) ≈ 0.5          # changes 1.0 and 0.0
+    @test f([0.0, 0.0, 3.0]) ≈ 0.5          # 0 -> 0 counts 0, 0 -> 3 counts 1
+    @test f([2.0, 2.0]) == 0.0
+end
+
+@testitem "Time-limited incumbents must not increase the objective" begin
+    using NonconvexTOBS, Test
+
+    # Regression test: a non-optimal incumbent was applied regardless of its
+    # predicted objective change.
+    accept = NonconvexTOBS._accept_subproblem_solution
+    OPTIMAL = NonconvexTOBS.JuMP.OPTIMAL
+    TIME_LIMIT = NonconvexTOBS.JuMP.TIME_LIMIT
+    @test accept(OPTIMAL, true, false, true, 0.5)        # optimal: always applied
+    @test accept(TIME_LIMIT, true, false, true, -1.0)    # feasible, incumbent with descent
+    @test !accept(TIME_LIMIT, true, false, true, 0.5)    # feasible, ascending incumbent: rejected
+    @test accept(TIME_LIMIT, true, false, false, 0.5)    # infeasible: violation progress kept
+    @test !accept(TIME_LIMIT, false, false, false, -1.0) # no primal solution at all
+    @test accept(TIME_LIMIT, true, true, true, 0.5)      # restoration minimizes violation
+end
