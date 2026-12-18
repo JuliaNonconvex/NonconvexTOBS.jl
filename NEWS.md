@@ -1,5 +1,12 @@
 # NEWS
 
+## 0.3.7
+
+- Fixed the convergence measure: the relative-change window now counts accepted
+  steps, so skipped subproblems no longer pull zero-initialized history into `er`.
+- A time-limited MILP incumbent is applied once the design is feasible only if its
+  linearized objective change is non-positive. Infeasible iterations are unchanged.
+
 ## 0.3.6
 
 - Docs: the logo now appears only in the sidebar, not in the page body.
