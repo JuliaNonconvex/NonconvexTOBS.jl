@@ -1,6 +1,6 @@
 # Options
 
-The following are the options that can be set by passing them to [`TOBSOptions`](@ref), e.g. `TOBSOptions(movelimit = 0.1)`.
+The following are the options that can be set by passing them to [`GTOBSOptions`](@ref), e.g. `GTOBSOptions(movelimit = 0.1)`.
 - `movelimit`: the maximum move limit in each iteration as a ratio of the total number of variables. Default value is 0.1, i.e. a maximum of 10% of the variables are allowed to flip value in each iteration.
 - `convParam`: the tolerance value. The algorithm is said to have converged if the moving average of the relative change in the objective value in the last `pastN` iterations is less than `convParam`. Default value is 0.001.
 - `pastN`: the number of past iterations used to compute the moving average of the relative change in the objective value. Default value is 20.

@@ -2,7 +2,7 @@
 
 ## The binary nonlinear program
 
-`TOBSAlg` targets problems of the form
+`GTOBSAlg` targets problems of the form
 
 $$\min_{x} \; f(x) \quad \text{s.t.} \quad g(x) \le 0, \quad x_i \in \{0, 1\},$$
 

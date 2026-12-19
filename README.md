@@ -21,7 +21,7 @@ NonconvexTOBS.jl is part of the [JuliaNonconvex](https://github.com/JuliaNonconv
 ## Quick start
 
 ```julia
-alg = TOBSAlg()
+alg = GTOBSAlg()
 ```
 
 ## Documentation
