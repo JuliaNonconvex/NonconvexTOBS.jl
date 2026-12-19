@@ -70,6 +70,22 @@ Options of the [`TOBSAlg`](@ref) heuristic:
   Default `0.9`.
 - `maxInfeasible`: consecutive infeasible subproblems before switching to
   the feasibility-restoration phase. Default `5`.
+- `targetRelax`: `(ε1, ε2)` selects the target relaxation of Sivapuram &
+  Picelli (2018), Eq. (4), instead of `constrRelax`. Requires `constrBounds`.
+  Default `nothing` (off).
+- `constrBounds`: the bounds `ḡ_i` of the inequality constraints `g_i ≤ ḡ_i`,
+  in the order they were added. Required with `targetRelax`. Default `nothing`.
+- `betaAdd`, `betaRemove`: caps on the additions (void elements) and removals
+  (solid elements) per iteration as fractions of `n`, Eq. (10) of the same
+  paper. When either is set, the combined `movelimit` is not used. Default
+  `nothing` (off).
+
+The subproblems of the original TOBS of Sivapuram & Picelli (2018), Eqs. (2),
+(4) and (10), are obtained with `targetRelax=(ε1, ε2)`, `constrBounds`,
+`betaAdd` and `betaRemove`, together with `timeStable=false` and a
+`maxInfeasible` above `maxiter` (no restoration). The outer iteration (stopping
+rule, choice of returned design) is the package's own and is not covered by
+this correspondence.
 """
 struct TOBSOptions
     nt::NamedTuple # one of the fields of the nt is milp_options
@@ -86,7 +102,24 @@ function TOBSOptions(;
     timeStable::Bool=true,
     relaxDecay::Real=0.9, # factor to shrink inflated movelimit/constrRelax toward defaults on success
     maxInfeasible::Int=5, # consecutive infeasible subproblems before feasibility restoration
+    targetRelax::Union{Nothing,Tuple{Real,Real}}=nothing, # (ε1, ε2) of the target relaxation, Eq. (4)
+    constrBounds::Union{Nothing,AbstractVector{<:Real}}=nothing, # bounds ḡ_i of the inequality constraints g_i ≤ ḡ_i
+    betaAdd::Union{Nothing,Real}=nothing, # cap on additions per iteration, fraction of n, Eq. (10)
+    betaRemove::Union{Nothing,Real}=nothing, # cap on removals per iteration, fraction of n, Eq. (10)
 )
+    if targetRelax !== nothing
+        ε1, ε2 = targetRelax
+        (0 < ε1 < 1 && 0 < ε2) ||
+            throw(ArgumentError("targetRelax requires 0 < ε1 < 1 and ε2 > 0."))
+        constrBounds === nothing && throw(
+            ArgumentError(
+                "targetRelax requires constrBounds (the bounds ḡ_i of the constraints)."
+            ),
+        )
+    end
+    for (name, β) in (("betaAdd", betaAdd), ("betaRemove", betaRemove))
+        β === nothing || 0 < β <= 1 || throw(ArgumentError("$name must lie in (0, 1]."))
+    end
     return TOBSOptions((;
         movelimit,
         pastN,
@@ -98,6 +131,10 @@ function TOBSOptions(;
         timeStable,
         relaxDecay,
         maxInfeasible,
+        targetRelax,
+        constrBounds,
+        betaAdd,
+        betaRemove,
     ))
 end
 
@@ -118,6 +155,85 @@ struct TOBSResult{TM1,TM2,TE} <: AbstractResult
     minimizer::TM1
     minimum::TM2
     error::TE
+end
+
+"""
+    _constraint_rhs(currentConstr, constrRelax, nt)
+
+Right-hand side `Δ` of the linearized constraints `J·Δx ≤ Δ`.
+
+By default a satisfied constraint may rise by up to `-c` and a violated one must
+drop by the fraction `1 - constrRelax` of `c`. With `targetRelax = (ε1, ε2)` the
+target relaxation of Sivapuram & Picelli (2018), Eq. (4), is used instead, with
+`g = c + ḡ` the constraint value and `ḡ` its bound:
+`Δ = -ε1·g` if `ḡ < (1-ε1)·g`; `Δ = ḡ - g` if `ḡ ∈ [(1-ε1)·g, (1+ε2)·g]`;
+`Δ = ε2·g` if `ḡ > (1+ε2)·g`. This form assumes `g > 0`.
+"""
+function _constraint_rhs(currentConstr, constrRelax, nt)
+    nt.targetRelax === nothing &&
+        return map(c -> c < 0 ? -c : (constrRelax - 1) * c, currentConstr)
+    ε1, ε2 = nt.targetRelax
+    length(nt.constrBounds) == length(currentConstr) ||
+        throw(ArgumentError("constrBounds must have one bound per inequality constraint."))
+    return map(eachindex(currentConstr)) do i
+        ḡ = nt.constrBounds[i]
+        g = currentConstr[i] + ḡ
+        g > 0 || throw(
+            ArgumentError(
+                "targetRelax requires positive constraint values; constraint $i has g = $g.",
+            ),
+        )
+        if ḡ < (1 - ε1) * g
+            return -ε1 * g
+        elseif ḡ <= (1 + ε2) * g
+            return ḡ - g
+        else
+            return ε2 * g
+        end
+    end
+end
+
+"""
+    _build_subproblem!(m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt)
+
+Add the variables and linearized constraints of one TOBS subproblem to `m` and
+return the step variables `deltaX`. The objective is set by the caller. The
+move restriction is either the combined `Σ|Δx| ≤ movelimit·n` or, when
+`betaAdd`/`betaRemove` are set, the separate caps of Eq. (10) on additions and
+removals. The linearized constraints are omitted in the restoration phase.
+"""
+function _build_subproblem!(
+    m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt
+)
+    numVars = length(x)
+    # Define optimization subproblem variables (change in each variable of original problem for this iteration)
+    JuMP.@variable(m, deltaX[1:numVars], Int)
+    JuMP.set_lower_bound.(deltaX, -x)
+    JuMP.set_upper_bound.(deltaX, 1 .- x)
+    JuMP.@variable(m, absdeltaX[1:numVars])
+    JuMP.set_lower_bound.(absdeltaX, 0)
+    JuMP.set_upper_bound.(absdeltaX, 1)
+    JuMP.@constraint(m, deltaX .<= absdeltaX)
+    JuMP.@constraint(m, .-deltaX .<= absdeltaX)
+    if nt.betaAdd === nothing && nt.betaRemove === nothing
+        # Constrain amount of change per iteration
+        JuMP.@constraint(m, sum(absdeltaX) <= movelimit * numVars)
+    else
+        # Eq. (10): additions are the void elements (x = 0), removals the solid ones (x = 1)
+        V = findall(==(0), x)
+        S = findall(==(1), x)
+        if nt.betaAdd !== nothing && !isempty(V)
+            JuMP.@constraint(m, sum(deltaX[V]) <= nt.betaAdd * numVars)
+        end
+        if nt.betaRemove !== nothing && !isempty(S)
+            JuMP.@constraint(m, sum(deltaX[S]) >= -nt.betaRemove * numVars)
+        end
+    end
+    if !restore
+        Δ = _constraint_rhs(currentConstr, constrRelax, nt)
+        JuMP.@constraint(m, jacConstr * deltaX .<= Δ)
+    end
+    return deltaX
 end
 
 """
@@ -239,30 +355,16 @@ function optimize!(workspace::TOBSWorkspace)
                 "at the current iterate; TOBS cannot linearize the constraints.",
             ),
         )
-        # Define optimization subproblem variables (change in each variable of original problem for this iteration)
-        JuMP.@variable(m, deltaX[1:numVars], Int)
-        JuMP.set_lower_bound.(deltaX, -x)
-        JuMP.set_upper_bound.(deltaX, 1 .- x)
-        JuMP.@variable(m, absdeltaX[1:numVars])
-        JuMP.set_lower_bound.(absdeltaX, 0)
-        JuMP.set_upper_bound.(absdeltaX, 1)
-        JuMP.@constraint(m, deltaX .<= absdeltaX)
-        JuMP.@constraint(m, .-deltaX .<= absdeltaX)
-        # Constrain amount of change per iteration
-        JuMP.@constraint(m, sum(absdeltaX) <= movelimit * numVars)
-        # Constraint relaxation: a satisfied constraint (c <= 0) is relaxed so
-        # the linearized constraint may increase by up to -c this iteration.
-        # A violated constraint (c > 0) must remove a fraction (1 - constrRelax)
-        # of its violation this iteration.
-        Δ = map(currentConstr) do c
-            return c < 0 ? -c : (constrRelax - 1) * c
-        end
+        # Subproblem variables and linearized constraints (see _build_subproblem!).
         # Objective: normally minimize the linearized objective. After too many
         # infeasible subproblems, switch to a feasibility-restoration phase that
         # minimizes the L1 norm of the *positive* (violated) part of the
         # linearized constraint residual. This finds the flips that push the
         # violated constraints down the most, ignoring the original objective.
         restore = infeasible_count >= maxInfeasible
+        deltaX = _build_subproblem!(
+            m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt=options.nt
+        )
         if restore
             # The relaxation schedule is what made the normal subproblem
             # infeasible, so the restoration phase drops it: the artificial
@@ -274,7 +376,6 @@ function optimize!(workspace::TOBSWorkspace)
             JuMP.@constraint(m, violSlack .>= currentConstr + jacConstr * deltaX)
             JuMP.@objective(m, Min, sum(violSlack))
         else
-            JuMP.@constraint(m, jacConstr * deltaX .<= Δ)
             JuMP.@objective(m, Min, objgrad' * deltaX)
         end
         # Optimize linearized problem

@@ -79,3 +79,79 @@ end
     @test !accept(TIME_LIMIT, false, false, false, -1.0) # no primal solution at all
     @test accept(TIME_LIMIT, true, true, true, 0.5)      # restoration minimizes violation
 end
+
+@testitem "Original TOBS subproblem (Eqs. 2, 4, 10) is reproduced" begin
+    using NonconvexTOBS: NonconvexTOBS
+    import JuMP, HiGHS
+    using Random, Test
+
+    # Independent reference: the subproblem of Sivapuram & Picelli (2018), written
+    # directly from Eqs. (2), (4) and (10). Each step is compared with the
+    # package's subproblem builder run with the same settings.
+    Random.seed!(7)
+    n, ε1, ε2, βa, βr = 24, 0.05, 0.05, 0.1, 0.1
+    A = 1.0 .+ rand(2, n)                      # g_i(x) = A_i·x > 0 on binary designs
+    ḡ = [0.45 * sum(A[1, :]), 0.8 * sum(A[2, :])]
+    cost = randn(n)                             # compliance-like objective, linear
+
+    opts = NonconvexTOBS.TOBSOptions(;
+        targetRelax=(ε1, ε2),
+        constrBounds=ḡ,
+        betaAdd=βa,
+        betaRemove=βr,
+        timeStable=false,
+        maxInfeasible=typemax(Int),
+    )
+
+    function reference_step(x)
+        gk = A * x
+        Δ = map(1:2) do i                        # Eq. (4)
+            if ḡ[i] < (1 - ε1) * gk[i]
+                -ε1 * gk[i]
+            elseif ḡ[i] <= (1 + ε2) * gk[i]
+                ḡ[i] - gk[i]
+            else
+                ε2 * gk[i]
+            end
+        end
+        V = findall(==(0), x)
+        S = findall(==(1), x)
+        m = JuMP.Model(HiGHS.Optimizer)
+        JuMP.set_silent(m)
+        JuMP.@variable(m, -x[i] <= d[i = 1:n] <= 1 - x[i], Int)
+        JuMP.@constraint(m, A * d .<= Δ)              # Eq. (2)
+        JuMP.@constraint(m, sum(d[V]) <= βa * n)      # Eq. (10), additions
+        JuMP.@constraint(m, sum(d[S]) >= -βr * n)     # Eq. (10), removals
+        JuMP.@objective(m, Min, cost' * d)
+        JuMP.optimize!(m)
+        JuMP.termination_status(m) == JuMP.OPTIMAL || return nothing
+        return round.(Int, JuMP.value.(d))
+    end
+
+    function package_step(x)
+        constr = A * x .- ḡ
+        m = JuMP.Model(HiGHS.Optimizer)
+        JuMP.set_silent(m)
+        d = NonconvexTOBS._build_subproblem!(
+            m, x, constr, A; movelimit=0.1, constrRelax=0.9, restore=false, nt=opts.nt
+        )
+        JuMP.@objective(m, Min, cost' * d)
+        JuMP.optimize!(m)
+        JuMP.termination_status(m) == JuMP.OPTIMAL || return nothing
+        return round.(Int, JuMP.value.(d))
+    end
+
+    let x = ones(Int, n), steps = 0
+        for k in 1:15
+            dref = reference_step(x)
+            dpkg = package_step(x)
+            @test (dref === nothing) == (dpkg === nothing)
+            dref === nothing && break
+            @test dpkg == dref
+            x = x .+ dref
+            steps += 1
+        end
+        @test steps >= 3                          # the trajectory actually moved
+        @test all(∈(0:1), x)
+    end
+end
