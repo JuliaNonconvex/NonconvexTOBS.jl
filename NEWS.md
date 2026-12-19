@@ -1,5 +1,16 @@
 # NEWS
 
+## 0.4.0
+
+- Breaking: the original TOBS method of Sivapuram & Picelli (2018) is now `TOBSAlg` with
+  `TOBSOptions(eps1, eps2, betaAdd, betaRemove, timeLimit, optimizer, maxiter)`. It solves
+  Eqs. (2), (4) and (10) of the paper; the bound `ḡ` of each constraint is its right-hand
+  side (`add_ineq_constraint!(m, g, ḡ)`). A zero bound (explicit or default) and a
+  constraint value `g ≤ 0` are errors.
+- Breaking: the previous generalized method is renamed to `GTOBSAlg` with `GTOBSOptions`.
+  It supports negative constraint values (the magnitude `|g|` is used for the relaxation).
+- Docs: construction, options, theory and example pages describe both algorithms.
+
 ## 0.3.7
 
 - Fixed the convergence measure: the relative-change window now counts accepted

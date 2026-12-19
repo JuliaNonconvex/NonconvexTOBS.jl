@@ -186,3 +186,20 @@ end
     @test_throws ArgumentError TOBSOptions(eps1=1.5)
     @test_throws ArgumentError TOBSOptions(betaAdd=0.0)
 end
+
+@testitem "TOBSAlg rejects a zero right-hand side, explicit or default" begin
+    using NonconvexTOBS, Test
+
+    for add! in (
+        (m, f) -> NonconvexTOBS.add_ineq_constraint!(m, f, 0.0),
+        (m, f) -> NonconvexTOBS.add_ineq_constraint!(m, f),
+    )
+        m = Model(x -> sum(x))
+        addvar!(m, zeros(4), ones(4))
+        setinteger!(m, 1:4, trues(4))
+        add!(m, x -> 2 - sum(x) / 4)
+        @test_throws ArgumentError NonconvexTOBS.optimize(
+            m, TOBSAlg(), ones(4); options=TOBSOptions()
+        )
+    end
+end

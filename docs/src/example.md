@@ -56,3 +56,20 @@ The following is a visualization of the optimization history using this example.
 ![histories](https://user-images.githubusercontent.com/84910559/164938659-797a6a6d-3518-4f7b-a4ff-24b43b822080.png)
 
 ![gif](https://user-images.githubusercontent.com/19524993/167059067-f08502a8-c62d-4d62-a2df-e132efc5e25c.gif)
+
+## Original TOBS with `TOBSAlg`
+
+`TOBSAlg` reads the volume bound from the constraint's right-hand side, so the constraint is written as a volume that must not exceed `V`, with the bound passed to `add_ineq_constraint!`:
+
+```julia
+vol(x) = sum(cheqfilter(PseudoDensities(x))) / length(x) # positive volume fraction
+m = Model(tobj)
+addvar!(m, zeros(length(x0)), ones(length(x0)))
+add_ineq_constraint!(m, vol, V) # vol(x) ≤ V, bound ḡ = V
+TopOpt.setpenalty!(solver, p)
+options = TOBSOptions(eps1=0.01, eps2=0.01, betaAdd=0.1, betaRemove=0.1, maxiter=200)
+
+r = optimize(m, TOBSAlg(), x0; options=options)
+```
+
+A zero bound or a constraint value that is not positive is rejected, as the target relaxation of the original paper requires a nonzero bound and a positive constraint value.

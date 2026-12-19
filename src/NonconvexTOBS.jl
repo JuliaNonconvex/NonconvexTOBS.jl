@@ -554,10 +554,9 @@ Options of the [`TOBSAlg`](@ref) method.
 
 The bound `ḡ_i` of each inequality constraint is its right-hand side, given when
 the constraint is added: `add_ineq_constraint!(m, g, ḡ)` for a constraint
-`g(x) ≤ ḡ`. The constraint value must be positive, `g_i(x) > 0`. Constraints added
-without a right-hand side (`rhs = 0`) are taken as written: TOBS reads the
-bound from the model, so a bound written inside the constraint function is
-not visible to it.
+`g(x) ≤ ḡ`. The bound must be nonzero, and the constraint value must be positive,
+`g_i(x) > 0`. A zero right-hand side is an error, whether given explicitly or
+left at the default.
 
 - `eps1`, `eps2`: the parameters `ε1`, `ε2` of the target relaxation, Eq. (4).
   Both in the paper's examples are `0.01` or smaller.
@@ -638,11 +637,18 @@ function optimize!(workspace::TOBSWorkspace)
     obj === nothing && throw(ArgumentError("The model has no objective."))
     # Eq. (2)/(4)/(10) subproblem settings: strict relaxation, no move limit of the
     # general method, no time stabilization.
+    bounds = _rhs_bounds(model)
+    if any(iszero, bounds)
+        throw(
+            ArgumentError(
+                "TOBSAlg requires a nonzero right-hand side for every inequality constraint " *
+                "(the bound ḡ_i of g_i(x) ≤ ḡ_i). A zero rhs is rejected whether it was given " *
+                "explicitly or left at the default; write the constraint with a nonzero bound.",
+            ),
+        )
+    end
     nt = (
-        targetRelax=targetRelax,
-        constrBounds=_rhs_bounds(model),
-        betaAdd=betaAdd,
-        betaRemove=betaRemove,
+        targetRelax=targetRelax, constrBounds=bounds, betaAdd=betaAdd, betaRemove=betaRemove
     )
     x = copy(x0)
     converged = false

@@ -1,6 +1,18 @@
 # Theory: sequential binary linearization (TOBS)
 
-## The binary nonlinear program
+## The original method: `TOBSAlg`
+
+`TOBSAlg` implements the subproblem of Sivapuram & Picelli (2018) exactly. At iterate $x^k$ it solves the binary linear program
+
+$$\min_{\Delta x} \; \nabla f(x^k)^\top \Delta x \quad \text{s.t.} \quad \nabla g(x^k)^\top \Delta x \le \Delta g, \quad \Delta x_i \in \{-x_i^k,\, 1-x_i^k\}$$
+
+(Eq. 2 of the paper), where the target change $\Delta g$ of the constraint is set by the target relaxation of Eq. (4): with $g = g(x^k) > 0$ and bound $\bar g$ read from the constraint's right-hand side,
+
+$$\Delta g = \begin{cases} -\varepsilon_1 g, & \bar g < (1-\varepsilon_1) g,\\ \bar g - g, & \bar g \in [(1-\varepsilon_1) g, (1+\varepsilon_2) g],\\ \varepsilon_2 g, & \bar g > (1+\varepsilon_2) g.\end{cases}$$
+
+The number of additions (void to solid) and removals (solid to void) is capped by Eq. (10) with $\beta_a N_d$ and $\beta_r N_d$. Because Eq. (4) divides by $g$, `TOBSAlg` requires $g > 0$ and a nonzero $\bar g$. The outer loop (stopping rule and returned design) is not stated in the paper; `TOBSAlg` iterates until no design change is found or `maxiter` is reached.
+
+## The generalized method: `GTOBSAlg`
 
 `GTOBSAlg` targets problems of the form
 
