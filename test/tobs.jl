@@ -203,3 +203,12 @@ end
         )
     end
 end
+
+@testitem "TOBS option and constraint-rhs validation" begin
+    using NonconvexTOBS
+    @test_throws ArgumentError GTOBSOptions(targetRelax=(1.5, 0.1))
+    @test_throws ArgumentError GTOBSOptions(targetRelax=(0.1, 0.0))
+    nt = (targetRelax=(0.01, 0.01), constrBounds=[0.5], betaAdd=nothing, betaRemove=nothing)
+    @test_throws ArgumentError NonconvexTOBS._constraint_rhs([-1.0], 0.0, nt; strict=true)
+    @test NonconvexTOBS._constraint_rhs([1.0], 0.0, nt; strict=true) isa Vector
+end
