@@ -1,6 +1,6 @@
 module NonconvexTOBS
 
-export TOBSAlg, TOBSOptions
+export GTOBSAlg, GTOBSOptions, TOBSAlg, TOBSOptions
 
 using Reexport, Parameters, SparseArrays, HiGHS
 @reexport using NonconvexCore
@@ -10,22 +10,22 @@ import NonconvexCore: optimize!, Workspace
 using JuMP: JuMP
 
 """
-    TOBSAlg()
+    GTOBSAlg()
 
 Topology optimization of binary structures (TOBS), a sequential-linearization
 heuristic for **binary** nonlinear programs. Each iteration linearizes the
 objective and the inequality constraints around the current design and solves
-the resulting binary linear program (a MILP, via [`TOBSOptions`](@ref)'
+the resulting binary linear program (a MILP, via [`GTOBSOptions`](@ref)'
 `optimizer`) under a move limit; infeasible subproblems trigger a
 feasibility-restoration phase. All variables must have bounds `0` and `1`.
 Equality constraints are not supported.
 """
-struct TOBSAlg <: AbstractOptimizer end
+struct GTOBSAlg <: AbstractOptimizer end
 
 # TOBS linearizes the problem around the current iterate and handles
 # inequality constraints with a feasibility-restoration phase; it works on
 # binary design variables with [0, 1] bounds.
-function NonconvexCore.solver_capabilities(::TOBSAlg)
+function NonconvexCore.solver_capabilities(::GTOBSAlg)
     return ConstraintCapabilities(;
         linear_eq=false,
         nonlinear_eq=false,
@@ -46,9 +46,9 @@ function NonconvexCore.solver_capabilities(::TOBSAlg)
 end
 
 """
-    TOBSOptions(; kwargs...)
+    GTOBSOptions(; kwargs...)
 
-Options of the [`TOBSAlg`](@ref) heuristic:
+Options of the [`GTOBSAlg`](@ref) heuristic:
 
 - `movelimit`: maximum move limit per iteration as a fraction of the number
   of variables (at most `movelimit * n` variables may flip). Default `0.1`.
@@ -71,27 +71,25 @@ Options of the [`TOBSAlg`](@ref) heuristic:
 - `maxInfeasible`: consecutive infeasible subproblems before switching to
   the feasibility-restoration phase. Default `5`.
 - `targetRelax`: `(ε1, ε2)` selects the target relaxation of Sivapuram &
-  Picelli (2018), Eq. (4), instead of `constrRelax`. Requires `constrBounds`.
-  Default `nothing` (off).
-- `constrBounds`: the bounds `ḡ_i` of the inequality constraints `g_i ≤ ḡ_i`,
-  in the order they were added. Required with `targetRelax`. Default `nothing`.
+  Picelli (2018), Eq. (4), instead of `constrRelax`. The bounds `ḡ_i` are the
+  right-hand sides of the inequality constraints. Default `nothing` (off).
 - `betaAdd`, `betaRemove`: caps on the additions (void elements) and removals
   (solid elements) per iteration as fractions of `n`, Eq. (10) of the same
   paper. When either is set, the combined `movelimit` is not used. Default
   `nothing` (off).
 
 The subproblems of the original TOBS of Sivapuram & Picelli (2018), Eqs. (2),
-(4) and (10), are obtained with `targetRelax=(ε1, ε2)`, `constrBounds`,
-`betaAdd` and `betaRemove`, together with `timeStable=false` and a
+(4) and (10), are obtained with `targetRelax=(ε1, ε2)`, `betaAdd` and
+`betaRemove`, together with `timeStable=false` and a
 `maxInfeasible` above `maxiter` (no restoration). The outer iteration (stopping
 rule, choice of returned design) is the package's own and is not covered by
 this correspondence.
 """
-struct TOBSOptions
+struct GTOBSOptions
     nt::NamedTuple # one of the fields of the nt is milp_options
 end
 
-function TOBSOptions(;
+function GTOBSOptions(;
     movelimit::Real=0.1, # move limit parameter
     pastN::Int=20, # number of past iterations for moving average calculation
     convParam::Real=0.001, # convergence parameter (upper bound of error)
@@ -103,7 +101,6 @@ function TOBSOptions(;
     relaxDecay::Real=0.9, # factor to shrink inflated movelimit/constrRelax toward defaults on success
     maxInfeasible::Int=5, # consecutive infeasible subproblems before feasibility restoration
     targetRelax::Union{Nothing,Tuple{Real,Real}}=nothing, # (ε1, ε2) of the target relaxation, Eq. (4)
-    constrBounds::Union{Nothing,AbstractVector{<:Real}}=nothing, # bounds ḡ_i of the inequality constraints g_i ≤ ḡ_i
     betaAdd::Union{Nothing,Real}=nothing, # cap on additions per iteration, fraction of n, Eq. (10)
     betaRemove::Union{Nothing,Real}=nothing, # cap on removals per iteration, fraction of n, Eq. (10)
 )
@@ -111,16 +108,11 @@ function TOBSOptions(;
         ε1, ε2 = targetRelax
         (0 < ε1 < 1 && 0 < ε2) ||
             throw(ArgumentError("targetRelax requires 0 < ε1 < 1 and ε2 > 0."))
-        constrBounds === nothing && throw(
-            ArgumentError(
-                "targetRelax requires constrBounds (the bounds ḡ_i of the constraints)."
-            ),
-        )
     end
     for (name, β) in (("betaAdd", betaAdd), ("betaRemove", betaRemove))
         β === nothing || 0 < β <= 1 || throw(ArgumentError("$name must lie in (0, 1]."))
     end
-    return TOBSOptions((;
+    return GTOBSOptions((;
         movelimit,
         pastN,
         convParam,
@@ -132,29 +124,45 @@ function TOBSOptions(;
         relaxDecay,
         maxInfeasible,
         targetRelax,
-        constrBounds,
+        constrBounds=nothing, # set from the constraint right-hand sides in optimize!
         betaAdd,
         betaRemove,
     ))
 end
 
-mutable struct TOBSWorkspace{TM<:VecModel,TX<:AbstractVector,TO<:TOBSOptions} <: Workspace
+mutable struct GTOBSWorkspace{TM<:VecModel,TX<:AbstractVector,TO<:GTOBSOptions} <: Workspace
     model::TM
     x0::TX
     options::TO
 end
-function TOBSWorkspace(
+function GTOBSWorkspace(
     model::VecModel,
     x0::AbstractVector=NonconvexCore.getinit(model);
-    options=TOBSOptions(),
+    options=GTOBSOptions(),
     kwargs...,
 )
-    return TOBSWorkspace(model, copy(x0), options)
+    return GTOBSWorkspace(model, copy(x0), options)
 end
-struct TOBSResult{TM1,TM2,TE} <: AbstractResult
+struct GTOBSResult{TM1,TM2,TE} <: AbstractResult
     minimizer::TM1
     minimum::TM2
     error::TE
+end
+
+"""
+    _rhs_bounds(model)
+
+The bounds `ḡ_i` of the inequality constraints of `model`, read from the
+right-hand side stored with each constraint, in the order of `model.ineq_constraints`.
+The constraint values are `g_i(x) - ḡ_i`, so `ḡ_i` is only visible when it is
+passed as the right-hand side.
+"""
+function _rhs_bounds(model)
+    rhss = [
+        c.rhs isa Number ? [float(c.rhs)] : float.(collect(c.rhs)) for
+        c in model.ineq_constraints.fs
+    ]
+    return reduce(vcat, rhss; init=Float64[])
 end
 
 """
@@ -167,9 +175,17 @@ drop by the fraction `1 - constrRelax` of `c`. With `targetRelax = (ε1, ε2)` t
 target relaxation of Sivapuram & Picelli (2018), Eq. (4), is used instead, with
 `g = c + ḡ` the constraint value and `ḡ` its bound:
 `Δ = -ε1·g` if `ḡ < (1-ε1)·g`; `Δ = ḡ - g` if `ḡ ∈ [(1-ε1)·g, (1+ε2)·g]`;
-`Δ = ε2·g` if `ḡ > (1+ε2)·g`. This form assumes `g > 0`.
+`Δ = ε2·g` if `ḡ > (1+ε2)·g`.
+
+With `strict = true` (the original TOBS of Sivapuram & Picelli 2018, which is
+stated for positive constraint values) a constraint value `g ≤ 0` is an error.
+With `strict = false` the same rule is applied with the magnitude `s = |g|` in
+place of `g`: the cases become `Δ = -ε1·s` if `ḡ < g - ε1·s`, `Δ = ḡ - g` if
+`ḡ ∈ [g - ε1·s, g + ε2·s]`, and `Δ = ε2·s` if `ḡ > g + ε2·s`. This coincides
+with Eq. (4) for `g > 0` and limits the change of the constraint to `ε·|g|` per
+iteration when `g < 0`; the case `g < 0` is an extension of the paper.
 """
-function _constraint_rhs(currentConstr, constrRelax, nt)
+function _constraint_rhs(currentConstr, constrRelax, nt; strict::Bool=false)
     nt.targetRelax === nothing &&
         return map(c -> c < 0 ? -c : (constrRelax - 1) * c, currentConstr)
     ε1, ε2 = nt.targetRelax
@@ -178,23 +194,27 @@ function _constraint_rhs(currentConstr, constrRelax, nt)
     return map(eachindex(currentConstr)) do i
         ḡ = nt.constrBounds[i]
         g = currentConstr[i] + ḡ
-        g > 0 || throw(
-            ArgumentError(
-                "targetRelax requires positive constraint values; constraint $i has g = $g.",
-            ),
-        )
-        if ḡ < (1 - ε1) * g
-            return -ε1 * g
-        elseif ḡ <= (1 + ε2) * g
+        if strict && g <= 0
+            throw(
+                ArgumentError(
+                    "The original TOBS relaxation (Eq. 4) requires positive constraint values; " *
+                    "constraint $i has g = $g.",
+                ),
+            )
+        end
+        s = abs(g)
+        if ḡ < g - ε1 * s
+            return -ε1 * s
+        elseif ḡ <= g + ε2 * s
             return ḡ - g
         else
-            return ε2 * g
+            return ε2 * s
         end
     end
 end
 
 """
-    _build_subproblem!(m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt)
+    _build_subproblem!(m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt, strict=false)
 
 Add the variables and linearized constraints of one TOBS subproblem to `m` and
 return the step variables `deltaX`. The objective is set by the caller. The
@@ -203,7 +223,7 @@ move restriction is either the combined `Σ|Δx| ≤ movelimit·n` or, when
 removals. The linearized constraints are omitted in the restoration phase.
 """
 function _build_subproblem!(
-    m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt
+    m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt, strict=false
 )
     numVars = length(x)
     # Define optimization subproblem variables (change in each variable of original problem for this iteration)
@@ -230,7 +250,7 @@ function _build_subproblem!(
         end
     end
     if !restore
-        Δ = _constraint_rhs(currentConstr, constrRelax, nt)
+        Δ = _constraint_rhs(currentConstr, constrRelax, nt; strict)
         JuMP.@constraint(m, jacConstr * deltaX .<= Δ)
     end
     return deltaX
@@ -271,8 +291,9 @@ function _accept_subproblem_solution(
     return !feasible || predicted <= 1e-12
 end
 
-function optimize!(workspace::TOBSWorkspace)
+function optimize!(workspace::GTOBSWorkspace)
     @unpack model, x0, options = workspace
+    subproblem_nt = merge(options.nt, (; constrBounds=_rhs_bounds(model)))
     @unpack movelimit,
     pastN,
     convParam,
@@ -327,7 +348,7 @@ function optimize!(workspace::TOBSWorkspace)
     while (convParam < er || any(currentConstr .> 0)) && count < maxiter
         count > 0 && (m = JuMP.Model(milp_solver))
         # MOI-generic setters so that any JuMP-supported optimizer can be
-        # plugged in via `TOBSOptions.optimizer` (HiGHS-specific raw
+        # plugged in via `GTOBSOptions.optimizer` (HiGHS-specific raw
         # attribute names would error for other optimizers).
         JuMP.set_silent(m)
         JuMP.set_time_limit_sec(m, timeLimit)
@@ -363,7 +384,14 @@ function optimize!(workspace::TOBSWorkspace)
         # violated constraints down the most, ignoring the original objective.
         restore = infeasible_count >= maxInfeasible
         deltaX = _build_subproblem!(
-            m, x, currentConstr, jacConstr; movelimit, constrRelax, restore, nt=options.nt
+            m,
+            x,
+            currentConstr,
+            jacConstr;
+            movelimit,
+            constrRelax,
+            restore,
+            nt=subproblem_nt,
         )
         if restore
             # The relaxation schedule is what made the normal subproblem
@@ -487,15 +515,191 @@ function optimize!(workspace::TOBSWorkspace)
     if !best_feasible
         @warn "No feasible solution was found during the optimization. Returning the best design found."
     end
-    return TOBSResult(best_sol[1], best_sol[2], er)
+    return GTOBSResult(best_sol[1], best_sol[2], er)
 end
 
-function Workspace(model::VecModel, optimizer::TOBSAlg, x0::AbstractVector; kwargs...)
-    return TOBSWorkspace(model, x0; kwargs...)
+function Workspace(model::VecModel, optimizer::GTOBSAlg, x0::AbstractVector; kwargs...)
+    return GTOBSWorkspace(model, x0; kwargs...)
 end
 
-function Workspace(model::VecModel, optimizer::TOBSAlg; kwargs...)
-    return TOBSWorkspace(model; kwargs...)
+function Workspace(model::VecModel, optimizer::GTOBSAlg; kwargs...)
+    return GTOBSWorkspace(model; kwargs...)
+end
+
+"""
+    TOBSAlg()
+
+Topology optimization of binary structures as formulated by Sivapuram & Picelli
+(2018). At each iteration the objective and the inequality constraints are
+linearized about the current 0/1 design, and the binary linear program of their
+Eq. (2) is solved with the target relaxation of Eq. (4) and the separate caps on
+additions and removals of Eq. (10). The constraint values must be positive, as
+Eq. (4) is relative to them. The iteration stops when a subproblem returns no
+change of the design, or after `maxiter` iterations. The design returned is the
+final iterate. Options: [`TOBSOptions`](@ref).
+
+Like [`GTOBSAlg`](@ref) it requires binary variables with bounds `0` and `1`,
+and equality constraints are not supported.
+"""
+struct TOBSAlg <: AbstractOptimizer end
+
+struct TOBSOptions
+    nt::NamedTuple
+end
+
+"""
+    TOBSOptions(; eps1=0.01, eps2=0.01, betaAdd=0.1, betaRemove=0.1, timeLimit=1.0, optimizer=HiGHS.Optimizer, maxiter=200)
+
+Options of the [`TOBSAlg`](@ref) method.
+
+The bound `ḡ_i` of each inequality constraint is its right-hand side, given when
+the constraint is added: `add_ineq_constraint!(m, g, ḡ)` for a constraint
+`g(x) ≤ ḡ`. The constraint value must be positive, `g_i(x) > 0`. Constraints added
+without a right-hand side (`rhs = 0`) are taken as written: TOBS reads the
+bound from the model, so a bound written inside the constraint function is
+not visible to it.
+
+- `eps1`, `eps2`: the parameters `ε1`, `ε2` of the target relaxation, Eq. (4).
+  Both in the paper's examples are `0.01` or smaller.
+- `betaAdd`, `betaRemove`: the caps `βa`, `βr` on additions and removals per
+  iteration as fractions of the number of variables, Eq. (10).
+- `timeLimit`: time limit (seconds) of each MILP solve. A time-limited solve
+  that returns an incumbent is applied, as the paper's node-limited heuristic
+  also yields non-optimal subproblem solutions.
+- `optimizer`: the JuMP optimizer type for the MILP subproblems.
+- `maxiter`: maximum number of iterations.
+"""
+function TOBSOptions(;
+    eps1::Real=0.01,
+    eps2::Real=0.01,
+    betaAdd::Real=0.1,
+    betaRemove::Real=0.1,
+    timeLimit::Real=1.0,
+    optimizer=HiGHS.Optimizer,
+    maxiter::Int=200,
+)
+    (0 < eps1 < 1 && 0 < eps2) ||
+        throw(ArgumentError("TOBSOptions requires 0 < eps1 < 1 and eps2 > 0."))
+    for (name, β) in (("betaAdd", betaAdd), ("betaRemove", betaRemove))
+        0 < β <= 1 || throw(ArgumentError("$name must lie in (0, 1]."))
+    end
+    return TOBSOptions((;
+        targetRelax=(float(eps1), float(eps2)),
+        betaAdd=float(betaAdd),
+        betaRemove=float(betaRemove),
+        timeLimit,
+        optimizer,
+        maxiter,
+    ))
+end
+
+mutable struct TOBSWorkspace{TM<:VecModel,TX<:AbstractVector,TO<:TOBSOptions} <: Workspace
+    model::TM
+    x0::TX
+    options::TO
+end
+
+struct TOBSResult{TM1,TM2,TE} <: AbstractResult
+    minimizer::TM1
+    minimum::TM2
+    error::TE # maximum constraint violation of the returned design
+end
+
+function NonconvexCore.solver_capabilities(::TOBSAlg)
+    return ConstraintCapabilities(;
+        linear_eq=false,
+        nonlinear_eq=false,
+        linear_ineq=true,
+        nonlinear_ineq=true,
+        linear_sd=false,
+        nonlinear_sd=false,
+        box=true,
+        continuous=false,
+        binary=true,
+        integer=false,
+        infinite_bounds=false,
+    )
+end
+
+function optimize!(workspace::TOBSWorkspace)
+    @unpack model, x0, options = workspace
+    @unpack targetRelax, betaAdd, betaRemove, timeLimit, optimizer, maxiter = options.nt
+    milp_solver = JuMP.optimizer_with_attributes(optimizer)
+    if any(NonconvexCore.getmin(model) .!= 0) || any(NonconvexCore.getmax(model) .!= 1)
+        throw(ArgumentError("Lower bound must be 0 and upper bound must be 1."))
+    end
+    if any(Bool.(model.integer) .& (x0 .!= 0) .& (x0 .!= 1))
+        throw(ArgumentError("TOBS requires binary variables to start at 0 or 1."))
+    end
+    if length(model.eq_constraints.fs) != 0
+        throw(ArgumentError("TOBS does not support equality constraints."))
+    end
+    obj = getobjective(model)
+    obj === nothing && throw(ArgumentError("The model has no objective."))
+    # Eq. (2)/(4)/(10) subproblem settings: strict relaxation, no move limit of the
+    # general method, no time stabilization.
+    nt = (
+        targetRelax=targetRelax,
+        constrBounds=_rhs_bounds(model),
+        betaAdd=betaAdd,
+        betaRemove=betaRemove,
+    )
+    x = copy(x0)
+    converged = false
+    for _ in 1:maxiter
+        currentConstr, jacConstr = NonconvexCore.value_jacobian(model.ineq_constraints, x)
+        all(isfinite, currentConstr) || throw(
+            ArgumentError(
+                "The constraint functions returned non-finite values at the current iterate.",
+            ),
+        )
+        _, objgrad = NonconvexCore.value_gradient(obj, x)
+        m = JuMP.Model(milp_solver)
+        JuMP.set_silent(m)
+        JuMP.set_time_limit_sec(m, timeLimit)
+        deltaX = _build_subproblem!(
+            m,
+            x,
+            currentConstr,
+            jacConstr;
+            movelimit=0.0,
+            constrRelax=0.0,
+            restore=false,
+            nt,
+            strict=true,
+        )
+        JuMP.@objective(m, Min, objgrad' * deltaX)
+        JuMP.optimize!(m)
+        if !JuMP.has_values(m)
+            @warn "TOBS subproblem returned no solution; stopping at the current design."
+            break
+        end
+        d = round.(Int, JuMP.value.(deltaX))
+        if all(iszero, d)
+            converged = true
+            break
+        end
+        x .+= d
+    end
+    converged ||
+        @warn "TOBS reached maxiter without a fixed point; the design may not be converged."
+    final_constr = model.ineq_constraints(x)
+    violation = maximum(max.(final_constr, 0.0))
+    violation > 0 && @warn "The returned TOBS design violates a constraint by $violation."
+    objval, _ = NonconvexCore.value_gradient(obj, x)
+    return TOBSResult(x, objval, violation)
+end
+
+function Workspace(
+    model::VecModel, optimizer::TOBSAlg, x0::AbstractVector; options=nothing, kwargs...
+)
+    options isa TOBSOptions ||
+        throw(ArgumentError("TOBSAlg requires options=TOBSOptions(...)."))
+    return TOBSWorkspace(model, copy(x0), options)
+end
+
+function Workspace(model::VecModel, optimizer::TOBSAlg; options=nothing, kwargs...)
+    return Workspace(model, optimizer, NonconvexCore.getinit(model); options, kwargs...)
 end
 
 end

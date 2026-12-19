@@ -6,7 +6,7 @@
     addvar!(m, zeros(2), ones(2))
     setinteger!(m, 1:2, [true, true])
     add_eq_constraint!(m, x -> x[1] + x[2] - 1)
-    @test_throws ArgumentError NonconvexTOBS.optimize(m, TOBSAlg(), ones(2))
+    @test_throws ArgumentError NonconvexTOBS.optimize(m, GTOBSAlg(), ones(2))
 end
 
 @testitem "Example" begin
@@ -33,19 +33,19 @@ end
     comp = TopOpt.ComplianceFun(solver) # compliance function
 
     obj(x) = comp(cheqfilter(PseudoDensities(x))) # compliance objective
-    constr(x) = sum(cheqfilter(PseudoDensities(x))) / length(x) - V # volume fraction constraint
+    constr(x) = sum(cheqfilter(PseudoDensities(x))) / length(x) # volume fraction
 
     # Optimization setup
     tobj = TraceFunction(obj, on_grad=true)
     m = Model(tobj) # create optimization model
     addvar!(m, zeros(length(x0)), ones(length(x0))) # setup optimization variables
     setinteger!(m, 1:length(x0), trues(length(x0))) # binary design variables
-    NonconvexTOBS.add_ineq_constraint!(m, constr) # setup volume inequality constraint
-    options = TOBSOptions() # optimization options with default values
+    NonconvexTOBS.add_ineq_constraint!(m, constr, V) # volume constraint: rhs V
+    options = GTOBSOptions() # optimization options with default values
     TopOpt.setpenalty!(solver, p)
 
     # Perform TOBS optimization
-    @time r = NonconvexTOBS.optimize(m, TOBSAlg(), x0; options=options)
+    @time r = NonconvexTOBS.optimize(m, GTOBSAlg(), x0; options=options)
 
     # Results
     @show obj(r.minimizer)
@@ -94,14 +94,7 @@ end
     ḡ = [0.45 * sum(A[1, :]), 0.8 * sum(A[2, :])]
     cost = randn(n)                             # compliance-like objective, linear
 
-    opts = NonconvexTOBS.TOBSOptions(;
-        targetRelax=(ε1, ε2),
-        constrBounds=ḡ,
-        betaAdd=βa,
-        betaRemove=βr,
-        timeStable=false,
-        maxInfeasible=typemax(Int),
-    )
+    ntr = (targetRelax=(ε1, ε2), constrBounds=ḡ, betaAdd=βa, betaRemove=βr)
 
     function reference_step(x)
         gk = A * x
@@ -133,7 +126,7 @@ end
         m = JuMP.Model(HiGHS.Optimizer)
         JuMP.set_silent(m)
         d = NonconvexTOBS._build_subproblem!(
-            m, x, constr, A; movelimit=0.1, constrRelax=0.9, restore=false, nt=opts.nt
+            m, x, constr, A; movelimit=0.1, constrRelax=0.9, restore=false, nt=ntr
         )
         JuMP.@objective(m, Min, cost' * d)
         JuMP.optimize!(m)
@@ -154,4 +147,42 @@ end
         @test steps >= 3                          # the trajectory actually moved
         @test all(∈(0:1), x)
     end
+end
+
+@testitem "TOBSAlg reads the bound from the constraint right-hand side" begin
+    using NonconvexTOBS, Random, Test
+
+    Random.seed!(11)
+    n = 20
+    c = randn(n)
+    m = Model(x -> sum(c .* x))
+    addvar!(m, zeros(n), ones(n))
+    setinteger!(m, 1:n, trues(n))
+    # g(x) = sum(x) with bound 10: the bound is the rhs, not part of the function
+    NonconvexTOBS.add_ineq_constraint!(m, x -> sum(x), 10.0)
+    r = NonconvexTOBS.optimize(m, TOBSAlg(), ones(n); options=TOBSOptions())
+    @test sum(r.minimizer) <= 10 + 1e-9
+    @test r.minimum <= sum(c) + 1e-9               # the objective improved on x0 = 1
+end
+
+@testitem "TOBSAlg rejects non-positive constraint values" begin
+    using NonconvexTOBS, Test
+
+    # g(x) = 1 - mean(x) with bound 0.5: g = 0 at the all-ones start, which the
+    # original relaxation (Eq. 4, relative to g) does not allow
+    m = Model(x -> sum(x))
+    addvar!(m, zeros(4), ones(4))
+    setinteger!(m, 1:4, trues(4))
+    NonconvexTOBS.add_ineq_constraint!(m, x -> 1 - sum(x) / 4, 0.5)
+    @test_throws ArgumentError NonconvexTOBS.optimize(
+        m, TOBSAlg(), ones(4); options=TOBSOptions()
+    )
+end
+
+@testitem "TOBSOptions validates its parameters" begin
+    using NonconvexTOBS, Test
+
+    @test TOBSOptions() isa NonconvexTOBS.TOBSOptions
+    @test_throws ArgumentError TOBSOptions(eps1=1.5)
+    @test_throws ArgumentError TOBSOptions(betaAdd=0.0)
 end

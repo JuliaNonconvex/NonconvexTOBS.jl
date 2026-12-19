@@ -44,9 +44,9 @@ m = Model(tobj)
 addvar!(m, zeros(length(x0)), ones(length(x0)))
 add_ineq_constraint!(m, constr)
 TopOpt.setpenalty!(solver, p)
-options = TOBSOptions()
+options = GTOBSOptions()
 
-r = optimize(m, TOBSAlg(), x0; options=options)
+r = optimize(m, GTOBSAlg(), x0; options=options)
 r.minimizer
 r.minimum
 ```
