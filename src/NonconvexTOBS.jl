@@ -291,6 +291,17 @@ function _accept_subproblem_solution(
     return !feasible || predicted <= 1e-12
 end
 
+"""
+    _step_improves_real_feasibility(model, x, step, currentConstr)
+
+Evaluate the true constraints at `x + step`. Returns `(improves, vio)` where `improves`
+is true when the violation norm `vio` is strictly below the current violation norm.
+"""
+function _step_improves_real_feasibility(model, x, step, currentConstr)
+    trial_vio = norm(model.ineq_constraints(x + step))
+    return trial_vio < norm(currentConstr) - 1e-10, trial_vio
+end
+
 function optimize!(workspace::GTOBSWorkspace)
     @unpack model, x0, options = workspace
     subproblem_nt = merge(options.nt, (; constrBounds=_rhs_bounds(model)))
@@ -416,10 +427,10 @@ function optimize!(workspace::GTOBSWorkspace)
             # the actual (nonlinear) feasibility, not just the linearization.
             primal = JuMP.primal_status(m)
             if primal == JuMP.FEASIBLE_POINT || primal == JuMP.NEARLY_FEASIBLE_POINT
-                x_trial = x + JuMP.value.(deltaX)
-                trialConstr = model.ineq_constraints(x_trial)
-                trial_vio = norm(trialConstr)
-                if trial_vio < norm(currentConstr) - 1e-10
+                improves, trial_vio = _step_improves_real_feasibility(
+                    model, x, JuMP.value.(deltaX), currentConstr
+                )
+                if improves
                     @info "Subproblem infeasible but step improves real feasibility (vio $(round(norm(currentConstr), digits=3)) → $(round(trial_vio, digits=3))). Accepting."
                 else
                     skip_step = true

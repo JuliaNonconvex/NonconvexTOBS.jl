@@ -212,3 +212,23 @@ end
     @test_throws ArgumentError NonconvexTOBS._constraint_rhs([-1.0], 0.0, nt; strict=true)
     @test NonconvexTOBS._constraint_rhs([1.0], 0.0, nt; strict=true) isa Vector
 end
+
+@testitem "GTOBS real-feasibility check of an infeasible subproblem step" begin
+    using NonconvexTOBS
+    # The helper only needs the constraint function of the model.
+    model = (ineq_constraints=x -> [sum(x) - 2.0],)
+    x = [1.0, 1.0, 1.0, 1.0]
+    currentConstr = model.ineq_constraints(x)  # violation 2
+    # Removing two elements reduces the violation: accepted.
+    improves, vio = NonconvexTOBS._step_improves_real_feasibility(
+        model, x, [-1.0, -1.0, 0.0, 0.0], currentConstr
+    )
+    @test improves
+    @test vio ≈ 0.0
+    # Adding an element increases the violation: rejected.
+    improves2, vio2 = NonconvexTOBS._step_improves_real_feasibility(
+        model, x, [1.0, 0.0, 0.0, 0.0], currentConstr
+    )
+    @test !improves2
+    @test vio2 ≈ 3.0
+end
