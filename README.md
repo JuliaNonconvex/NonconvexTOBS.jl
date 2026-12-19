@@ -21,7 +21,8 @@ NonconvexTOBS.jl is part of the [JuliaNonconvex](https://github.com/JuliaNonconv
 ## Quick start
 
 ```julia
-alg = TOBSAlg()
+alg = TOBSAlg()   # original TOBS (Sivapuram & Picelli, 2018)
+alg = GTOBSAlg()  # generalized TOBS for arbitrary binary nonlinear programs
 ```
 
 ## Documentation

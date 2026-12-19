@@ -1,11 +1,11 @@
-@testitem "TOBSOptions: all keyword options on a small binary NLP" begin
+@testitem "GTOBSOptions: all keyword options on a small binary NLP" begin
     using NonconvexTOBS, HiGHS, Test
     # maximize sum(x) s.t. sum(x) ≤ 1, x ∈ {0,1}³ → one entry flipped, value 1.
     m = Model(x -> -sum(x))
     addvar!(m, zeros(3), ones(3))
     setinteger!(m, 1:3, [true, true, true])
     add_ineq_constraint!(m, x -> sum(x) - 1)
-    options = TOBSOptions(;
+    options = GTOBSOptions(;
         movelimit=0.5,
         pastN=5,
         convParam=0.05,
@@ -27,23 +27,23 @@
     @test options.nt.timeStable === false
     @test options.nt.relaxDecay == 0.5
     @test options.nt.maxInfeasible == 3
-    r = optimize(m, TOBSAlg(), [0.0, 0.0, 0.0], options=options)
+    r = optimize(m, GTOBSAlg(), [0.0, 0.0, 0.0], options=options)
     @test r.minimum ≈ -1.0 atol = 1e-8
     @test sum(r.minimizer) ≈ 1.0 atol = 1e-8
     @test all(x -> x ≈ 0.0 || x ≈ 1.0, r.minimizer)
     @test r.error >= 0
 end
 
-@testitem "TOBSAlg: bounds must be 0/1" begin
+@testitem "GTOBSAlg: bounds must be 0/1" begin
     using NonconvexTOBS, Test
     m = Model(x -> sum(x .^ 2))
     addvar!(m, zeros(2), [1.0, 2.0])
-    @test_throws ArgumentError optimize(m, TOBSAlg(), [0.0, 0.5])
+    @test_throws ArgumentError optimize(m, GTOBSAlg(), [0.0, 0.5])
 end
 
-@testitem "TOBSAlg: workspace and capabilities" begin
+@testitem "GTOBSAlg: workspace and capabilities" begin
     using NonconvexTOBS, NonconvexCore, Test
-    caps = solver_capabilities(TOBSAlg())
+    caps = solver_capabilities(GTOBSAlg())
     @test caps.linear_ineq === true
     @test caps.nonlinear_ineq === true
     @test caps.linear_eq === false
@@ -56,15 +56,15 @@ end
     addvar!(m, zeros(2), ones(2))
     add_ineq_constraint!(m, x -> sum(x) - 1)
     vm, x0v, _ = NonconvexCore.tovecmodel(m, [0.0, 0.0])
-    w = Workspace(vm, TOBSAlg(), x0v; options=TOBSOptions(movelimit=0.5, timeLimit=5.0))
-    @test w isa NonconvexTOBS.TOBSWorkspace
-    @test w.options isa TOBSOptions
+    w = Workspace(vm, GTOBSAlg(), x0v; options=GTOBSOptions(movelimit=0.5, timeLimit=5.0))
+    @test w isa NonconvexTOBS.GTOBSWorkspace
+    @test w.options isa GTOBSOptions
     @test w.options.nt.movelimit == 0.5
     r = NonconvexCore.optimize!(w)
     @test r.minimum ≈ -1.0 atol = 1e-8
 end
 
-@testitem "TOBSAlg: multiple linear inequality constraints" begin
+@testitem "GTOBSAlg: multiple linear inequality constraints" begin
     using NonconvexTOBS, Test
     # maximize x₁ + 2x₂ s.t. x₁ + x₂ ≤ 1, x₂ ≤ 1 → optimum x = (0, 1), value 2
     # (movelimit must allow at least one flip per iteration: 0.5 * 2 vars = 1)
@@ -73,27 +73,27 @@ end
     setinteger!(m, 1:2, [true, true])
     add_ineq_constraint!(m, x -> x[1] + x[2] - 1)
     add_ineq_constraint!(m, x -> x[2] - 1)
-    options = TOBSOptions(movelimit=0.5, timeLimit=5.0)
-    r = optimize(m, TOBSAlg(), [0.0, 0.0], options=options)
+    options = GTOBSOptions(movelimit=0.5, timeLimit=5.0)
+    r = optimize(m, GTOBSAlg(), [0.0, 0.0], options=options)
     @test r.minimum ≈ -2.0 atol = 1e-8
     @test r.minimizer ≈ [0.0, 1.0] atol = 1e-8
 end
 
-@testitem "TOBSAlg: optimize without x0 uses the model init" begin
+@testitem "GTOBSAlg: optimize without x0 uses the model init" begin
     using NonconvexTOBS, Test
-    # Regression test: optimize(m, TOBSAlg()) used to throw a MethodError
+    # Regression test: optimize(m, GTOBSAlg()) used to throw a MethodError
     # because no Workspace method without x0 existed.
     m = Model(x -> -sum(x))
     addvar!(m, zeros(2), ones(2))
     setinteger!(m, 1:2, [true, true])
     add_ineq_constraint!(m, x -> sum(x) - 1)
-    r = optimize(m, TOBSAlg(), options=TOBSOptions(movelimit=0.5, timeLimit=5.0))
+    r = optimize(m, GTOBSAlg(), options=GTOBSOptions(movelimit=0.5, timeLimit=5.0))
     @test r.minimum ≈ -1.0 atol = 1e-8
     @test sum(r.minimizer) ≈ 1.0 atol = 1e-8
     @test all(x -> x ≈ 0.0 || x ≈ 1.0, r.minimizer)
 end
 
-@testitem "TOBSAlg: degenerate pastN values do not crash" begin
+@testitem "GTOBSAlg: degenerate pastN values do not crash" begin
     using NonconvexTOBS, Test
     # Regression test: pastN <= 0 used to give a BoundsError on the first
     # accepted step, and pastN >= maxiter used to leave the returned `error`
@@ -105,25 +105,25 @@ end
     for pastN in (0, -3)
         r = optimize(
             m,
-            TOBSAlg(),
+            GTOBSAlg(),
             [0.0, 0.0],
-            options=TOBSOptions(pastN=pastN, movelimit=0.5, timeLimit=5.0, maxiter=5),
+            options=GTOBSOptions(pastN=pastN, movelimit=0.5, timeLimit=5.0, maxiter=5),
         )
         @test r.minimum ≈ -1.0 atol = 1e-8
         @test sum(r.minimizer) ≈ 1.0 atol = 1e-8
     end
     r = optimize(
         m,
-        TOBSAlg(),
+        GTOBSAlg(),
         [0.0, 0.0],
-        options=TOBSOptions(pastN=50, movelimit=0.5, timeLimit=5.0, maxiter=10),
+        options=GTOBSOptions(pastN=50, movelimit=0.5, timeLimit=5.0, maxiter=10),
     )
     @test r.minimum ≈ -1.0 atol = 1e-8
     @test r.error < 1.0
     @test r.error >= 0
 end
 
-@testitem "TOBSAlg: convergence error is a rolling mean of relative changes" begin
+@testitem "GTOBSAlg: convergence error is a rolling mean of relative changes" begin
     using NonconvexTOBS, Test
     # Regression test: the convergence error used to be computed only after
     # count > pastN iterations with a running sum of raw objective values as
@@ -137,9 +137,9 @@ end
     add_ineq_constraint!(m, x -> sum(x) - 1)
     r = optimize(
         m,
-        TOBSAlg(),
+        GTOBSAlg(),
         zeros(3),
-        options=TOBSOptions(pastN=20, movelimit=0.5, timeLimit=5.0, maxiter=50),
+        options=GTOBSOptions(pastN=20, movelimit=0.5, timeLimit=5.0, maxiter=50),
     )
     @test r.minimum ≈ -1.0 atol = 1e-8
     @test sum(r.minimizer) ≈ 1.0 atol = 1e-8
@@ -148,7 +148,7 @@ end
     @test length(tobj.trace) < 15 # convergence detected well before maxiter
 end
 
-@testitem "TOBSAlg: infeasible subproblems are skipped without swallowing errors" begin
+@testitem "GTOBSAlg: infeasible subproblems are skipped without swallowing errors" begin
     using NonconvexTOBS, Test
     # Regression test: a failed MILP solve used to be papered over with a
     # blanket try/catch around the step application. A genuinely infeasible
@@ -163,16 +163,16 @@ end
     # move limit allows at most |deltaX| = 0.02 in total: every subproblem is
     # infeasible until the feasibility-restoration phase kicks in (which can
     # only take deltaX = 0 here, since any flip costs |deltaX| = 1 > 0.02).
-    options = TOBSOptions(
+    options = GTOBSOptions(
         movelimit=0.01, constrRelax=0.8, maxInfeasible=5, maxiter=6, timeLimit=5.0
     )
-    r = optimize(m, TOBSAlg(), [1.0, 1.0], options=options)
-    @test r isa NonconvexTOBS.TOBSResult
+    r = optimize(m, GTOBSAlg(), [1.0, 1.0], options=options)
+    @test r isa NonconvexTOBS.GTOBSResult
     @test r.minimizer ≈ [1.0, 1.0] atol = 1e-8 # nothing bogus was applied
     @test r.minimum ≈ -2.0 atol = 1e-8
 end
 
-@testitem "TOBSAlg: feasibility-restoration actually removes violations" begin
+@testitem "GTOBSAlg: feasibility-restoration actually removes violations" begin
     using NonconvexTOBS, Test
     # Regression test: the restoration slack constraint used to be
     # `violSlack .>= -(c + J*dx)`, which any non-negative slack (in
@@ -193,15 +193,15 @@ end
     setinteger!(m, 1:2, [true, true])
     add_ineq_constraint!(m, x -> 1.5 - x[1] - x[2])
     add_ineq_constraint!(m, x -> 0.5 + x[1])
-    options = TOBSOptions(
+    options = GTOBSOptions(
         movelimit=0.4, constrRelax=0.8, maxInfeasible=2, maxiter=15, timeLimit=5.0
     )
-    r = optimize(m, TOBSAlg(), [0.0, 0.0], options=options)
+    r = optimize(m, GTOBSAlg(), [0.0, 0.0], options=options)
     @test sum(r.minimizer) ≈ 1.0 atol = 1e-8 # the restoration phase flipped a variable
     @test r.minimum ≈ -1.0 atol = 1e-8 # ... and improved the objective (bug: stayed 0)
 end
 
-@testitem "TOBSAlg: non-finite constraint values fail fast with a clear error" begin
+@testitem "GTOBSAlg: non-finite constraint values fail fast with a clear error" begin
     using NonconvexTOBS, NonconvexCore, Test
     # Regression test: a NaN constraint value used to poison the linearized
     # right-hand side Δ and fail inside the MILP solver with an opaque
@@ -218,7 +218,7 @@ end
     # a valid binary NLP.
     add_ineq_constraint!(m, x -> [NaN * x[1] + x[2] - 1])
     vm, x0v, _ = NonconvexCore.tovecmodel(m, [0.0, 0.0])
-    w = Workspace(vm, TOBSAlg(), x0v; options=TOBSOptions(timeLimit=5.0))
+    w = Workspace(vm, GTOBSAlg(), x0v; options=GTOBSOptions(timeLimit=5.0))
     err = try
         NonconvexCore.optimize!(w)
         nothing
@@ -230,7 +230,7 @@ end
     @test occursin("current iterate", err.msg)
 end
 
-@testitem "TOBSAlg: continuous variables are rejected, not silently frozen" begin
+@testitem "GTOBSAlg: continuous variables are rejected, not silently frozen" begin
     using NonconvexTOBS, Test
     # The design steps `deltaX` are `JuMP.Int`: a continuous variable at
     # x = 0.5 only permits integer moves in [-0.5, 0.5], i.e. {0}, so the
@@ -241,17 +241,17 @@ end
     addvar!(m, zeros(2), ones(2))
     add_ineq_constraint!(m, x -> sum(x) - 1)
     @test_throws ArgumentError optimize(
-        m, TOBSAlg(), [0.5, 0.5], options=TOBSOptions(timeLimit=5.0)
+        m, GTOBSAlg(), [0.5, 0.5], options=GTOBSOptions(timeLimit=5.0)
     )
     # a purely binary model and starting point is accepted
     setinteger!(m, 1:2, [true, true])
     r = optimize(
-        m, TOBSAlg(), [0.0, 0.0], options=TOBSOptions(movelimit=0.5, timeLimit=5.0)
+        m, GTOBSAlg(), [0.0, 0.0], options=GTOBSOptions(movelimit=0.5, timeLimit=5.0)
     )
     @test r.minimum ≈ -1.0 atol = 1e-8
 end
 
-@testitem "TOBSAlg: fractional binary starts are rejected, not silently frozen" begin
+@testitem "GTOBSAlg: fractional binary starts are rejected, not silently frozen" begin
     using NonconvexTOBS, Test
 
     # Regression test: the design steps are JuMP.Int, so a binary variable
@@ -262,7 +262,7 @@ end
     setinteger!(m, 1:2, [true, true])
     add_ineq_constraint!(m, x -> sum(x) - 1)
     @test_throws ArgumentError optimize(
-        m, TOBSAlg(), [0.5, 0.0], options=TOBSOptions(maxiter=5, timeLimit=5.0)
+        m, GTOBSAlg(), [0.5, 0.0], options=GTOBSOptions(maxiter=5, timeLimit=5.0)
     )
     # Binary-valued starts are accepted (which variable flips is a solver
     # tie-break; only the optimum is asserted). The move limit must allow a
@@ -270,9 +270,9 @@ end
     # the feasible start.
     r = optimize(
         m,
-        TOBSAlg(),
+        GTOBSAlg(),
         [0.0, 0.0],
-        options=TOBSOptions(movelimit=0.5, maxiter=5, timeLimit=5.0),
+        options=GTOBSOptions(movelimit=0.5, maxiter=5, timeLimit=5.0),
     )
     @test sum(r.minimizer) ≈ 1.0 atol = 1e-8
     @test r.minimum ≈ -1.0 atol = 1e-8
